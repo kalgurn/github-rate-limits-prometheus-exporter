@@ -15,6 +15,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
+var etag string
+
 func GetRemainingLimits(c *github.Client) (RateLimits, error) {
     if c == nil {
         return RateLimits{}, utils.RespError(fmt.Errorf("github client is nil"))
@@ -23,6 +25,10 @@ func GetRemainingLimits(c *github.Client) (RateLimits, error) {
     // Set a timeout of 5 seconds for the request
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
+
+    if path := os.Getenv("GITHUB_RATE_LIMIT_PATH"); path != "" {
+        return getLimitsFromHeaders(ctx, c, path)
+    }
 
     limits, _, err := c.RateLimit.Get(ctx)
     if err != nil {
@@ -37,6 +43,35 @@ func GetRemainingLimits(c *github.Client) (RateLimits, error) {
         Remaining:   limits.Core.Remaining,
         Used:        limits.Core.Limit - limits.Core.Remaining,
         SecondsLeft: time.Until(limits.Core.Reset.Time).Seconds(),
+    }, nil
+}
+
+// getLimitsFromHeaders reads the x-ratelimit-* headers of a conditional GET to path.
+func getLimitsFromHeaders(ctx context.Context, c *github.Client, path string) (RateLimits, error) {
+    req, err := c.NewRequest(http.MethodGet, path, nil)
+    if err != nil {
+        return RateLimits{}, utils.RespError(err)
+    }
+    if etag != "" {
+        req.Header.Set("If-None-Match", etag)
+    }
+
+    resp, err := c.Do(ctx, req, nil)
+    if resp == nil {
+        return RateLimits{}, utils.RespError(err)
+    }
+    if err != nil && resp.StatusCode != http.StatusNotModified {
+        return RateLimits{}, utils.RespError(err)
+    }
+    if resp.StatusCode == http.StatusOK {
+        etag = resp.Header.Get("ETag")
+    }
+
+    return RateLimits{
+        Limit:       resp.Rate.Limit,
+        Remaining:   resp.Rate.Remaining,
+        Used:        resp.Rate.Limit - resp.Rate.Remaining,
+        SecondsLeft: time.Until(resp.Rate.Reset.Time).Seconds(),
     }, nil
 }
 
