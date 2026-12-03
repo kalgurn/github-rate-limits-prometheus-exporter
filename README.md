@@ -12,6 +12,8 @@ For the exporter to run you need to supply either a GitHub Token or a set of a G
 
 You can use the environment variable `GITHUB_LOG_METRIC_COLLECTION` (boolean) to control if rate limit metrics are also logged to the console when they're collected by Prometheus. As the functionality is backed by [Golang `strconv.ParseBool`](https://pkg.go.dev/strconv#ParseBool), it accepts 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False. Any other value or lack thereof will default to enabling logs.
 
+Set `GITHUB_RATE_LIMIT_PATH` (for example `users/<login>`) to read the limits from the `x-ratelimit-*` headers of a conditional request to that path instead of `GET /rate_limit`. The repeated request returns 304 and does not count against the limit.
+
 ### The metrics can then be represented on a [grafana](https://grafana.com) dashboard
 
 

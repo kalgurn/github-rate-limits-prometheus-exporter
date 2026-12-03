@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -261,4 +263,39 @@ func TestGenerateJWT(t *testing.T) {
 	} else {
 		t.Error("Failed to parse claims")
 	}
+}
+
+func TestGetRemainingLimitsFromHeaders(t *testing.T) {
+	reset := time.Now().Add(30 * time.Minute).Unix()
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		assert.Equal(t, "/users/octocat", r.URL.Path)
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(5000-calls*10))
+		w.Header().Set("X-RateLimit-Reset", fmt.Sprint(reset))
+		if r.Header.Get("If-None-Match") == `"abc"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"abc"`)
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("GITHUB_RATE_LIMIT_PATH", "users/octocat")
+	etag = ""
+	client := github.NewClient(nil)
+	client.BaseURL, _ = url.Parse(srv.URL + "/")
+
+	limits, err := GetRemainingLimits(client)
+	assert.NoError(t, err)
+	assert.Equal(t, 5000, limits.Limit)
+	assert.Equal(t, 10, limits.Used)
+
+	limits, err = GetRemainingLimits(client)
+	assert.NoError(t, err)
+	assert.Equal(t, 20, limits.Used)
+	assert.Equal(t, 4980, limits.Remaining)
+	assert.InDelta(t, 1800, limits.SecondsLeft, 5)
 }
